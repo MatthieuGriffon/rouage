@@ -9,6 +9,7 @@ pub struct Rendu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    pipeline: wgpu::RenderPipeline,
     window: Arc<Window>,
 }
 
@@ -40,12 +41,15 @@ impl Rendu {
             .expect("surface non supportée");
         surface.configure(&device, &config);
 
+        let pipeline = creer_pipeline(&device, config.format);
+
         Self {
             instance,
             surface,
             device,
             queue,
             config,
+            pipeline,
             window,
         }
     }
@@ -66,7 +70,7 @@ impl Rendu {
         }
     }
 
-    /// Dessine une image : pour l'instant, juste une couleur.
+    /// Dessine une image : le fond, puis le triangle.
     pub fn dessiner(&mut self) {
         use wgpu::CurrentSurfaceTexture as Image;
 
@@ -97,19 +101,18 @@ impl Rendu {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
-        // Une passe de rendu qui ne fait qu'effacer l'écran avec notre couleur.
-        // Elle se termine tout de suite, puisqu'on ne la garde pas.
-        encodeur.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("effacement"),
+        // Une passe de rendu : on efface l'écran, puis on dessine.
+        let mut passe = encodeur.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("passe principale"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &vue,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.05,
-                        g: 0.10,
-                        b: 0.20,
+                        r: 0.004,
+                        g: 0.010,
+                        b: 0.033,
                         a: 1.0,
                     }),
                     store: wgpu::StoreOp::Store,
@@ -121,7 +124,38 @@ impl Rendu {
             multiview_mask: None,
         });
 
+        passe.set_pipeline(&self.pipeline);
+        passe.draw(0..3, 0..1); // 3 sommets, 1 exemplaire
+        drop(passe); // la passe doit être terminée avant finish()
+
         self.queue.submit([encodeur.finish()]);
         self.queue.present(image);
     }
+}
+
+/// Le pipeline décrit comment le GPU transforme des sommets en pixels.
+fn creer_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("triangle.wgsl"));
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("triangle"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(format.into())],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }
