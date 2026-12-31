@@ -1,0 +1,9 @@
+[package]
+name = "rouage"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pollster = "1.0.3"
+wgpu = "31"
+winit = "0.30"
