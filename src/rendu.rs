@@ -10,6 +10,8 @@ pub struct Rendu {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
+    tampon: wgpu::Buffer,
+    liaison: wgpu::BindGroup,
     window: Arc<Window>,
 }
 
@@ -43,6 +45,25 @@ impl Rendu {
 
         let pipeline = creer_pipeline(&device, config.format);
 
+        // Le tampon : une petite zone de mémoire du GPU où l'on écrit depuis Rust.
+        // 16 octets : angle, proportion, et deux cases vides.
+        let tampon = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("reglages"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // La liaison : branche le tampon sur la variable du shader.
+        let liaison = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("liaison"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: tampon.as_entire_binding(),
+            }],
+        });
+
         Self {
             instance,
             surface,
@@ -50,6 +71,8 @@ impl Rendu {
             queue,
             config,
             pipeline,
+            tampon,
+            liaison,
             window,
         }
     }
@@ -70,8 +93,8 @@ impl Rendu {
         }
     }
 
-    /// Dessine une image : le fond, puis le triangle.
-    pub fn dessiner(&mut self) {
+    /// Dessine une image : le fond, puis le triangle tourné de `angle`.
+    pub fn dessiner(&mut self, angle: f32) {
         use wgpu::CurrentSurfaceTexture as Image;
 
         let image = match self.surface.get_current_texture() {
@@ -95,6 +118,12 @@ impl Rendu {
         let vue = image
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+
+        // On envoie au GPU les valeurs de cette image.
+        let proportion = self.config.width as f32 / self.config.height as f32;
+        let reglages = [angle, proportion, 0.0, 0.0];
+        let octets: Vec<u8> = reglages.iter().flat_map(|v| v.to_le_bytes()).collect();
+        self.queue.write_buffer(&self.tampon, 0, &octets);
 
         // L'encodeur enregistre la liste des ordres pour le GPU.
         let mut encodeur = self
@@ -125,11 +154,15 @@ impl Rendu {
         });
 
         passe.set_pipeline(&self.pipeline);
+        passe.set_bind_group(0, &self.liaison, &[]);
         passe.draw(0..3, 0..1); // 3 sommets, 1 exemplaire
         drop(passe); // la passe doit être terminée avant finish()
 
         self.queue.submit([encodeur.finish()]);
         self.queue.present(image);
+
+        // On réclame tout de suite l'image suivante : c'est la boucle.
+        self.demander_dessin();
     }
 }
 

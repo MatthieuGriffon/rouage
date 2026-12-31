@@ -4,6 +4,15 @@ struct Sortie {
     @location(0) couleur: vec3f,
 }
 
+// Les valeurs envoyées par Rust à chaque image.
+struct Reglages {
+    angle: f32,
+    proportion: f32, // largeur / hauteur de la fenêtre
+    vide: vec2f,
+}
+
+@group(0) @binding(0) var<uniform> reglages: Reglages;
+
 // Vertex shader : appelé une fois par sommet.
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> Sortie {
@@ -19,8 +28,15 @@ fn vs_main(@builtin(vertex_index) i: u32) -> Sortie {
         vec3f(0.0, 0.0, 1.0),
     );
 
+    // Rotation du sommet autour du centre.
+    let c = cos(reglages.angle);
+    let s = sin(reglages.angle);
+    let p = positions[i];
+    let tourne = vec2f(p.x * c - p.y * s, p.x * s + p.y * c);
+
     var sortie: Sortie;
-    sortie.position = vec4f(positions[i], 0.0, 1.0);
+    // Diviser x par la proportion évite que le triangle s'étire.
+    sortie.position = vec4f(tourne.x / reglages.proportion, tourne.y, 0.0, 1.0);
     sortie.couleur = couleurs[i];
     return sortie;
 }
